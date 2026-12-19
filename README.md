@@ -1,6 +1,6 @@
 # Forma · 对话式应用工作台
 
-[在线体验 Forma](https://zubeneschamail.github.io/forma-studio/) · 无需注册。桌面端可以同时查看对话和应用，手机端可以在两者间切换。
+[在线体验 Forma](https://forma.zubeneschamali.space/) · 无需注册。桌面端可以同时查看对话和应用，手机端可以在两者间切换。
 
 ## 90 秒体验
 
