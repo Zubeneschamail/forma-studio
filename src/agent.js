@@ -127,6 +127,24 @@ export function plan(input, previous) {
 
 export const systemPrompt = `You are Forma, a web app engineer. Build or revise the requested application. Respond ONLY with a full self-contained HTML document (doctype through </html>) containing a descriptive <title>, responsive polished CSS and functional inline JavaScript. Use Chinese unless asked otherwise. No markdown, remote resources, network calls, external links or forms. The iframe is sandboxed. For persistence use window.forma.load() (returns JSON data or null) and window.forma.save(data), never localStorage. Use textContent for untrusted input. Preserve existing features and data on revision. Do not include the host persistence bridge itself.`;
 export async function generate(config, prompt, previous, signal) {
+  if (config.mode === "codex") {
+    const res = await fetch("/api/codex/generate", {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forma-Session": config.session,
+      },
+      body: JSON.stringify({ prompt, previous: previous?.html }),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || typeof result.html !== "string")
+      throw Error(
+        result.error || "本机 Codex 服务不可用，请重新启动并刷新页面。",
+      );
+    return parsePage(result.html, prompt);
+  }
   const url = new URL(config.endpoint);
   if (
     url.protocol !== "https:" &&
@@ -158,10 +176,20 @@ export async function generate(config, prompt, previous, signal) {
       "模型服务返回 " + res.status + "，请检查地址、密钥和可用额度。",
     );
   const raw = (await res.json()).choices?.[0]?.message?.content || "";
+  return parsePage(raw, prompt);
+}
+
+function parsePage(raw, prompt) {
   const html = raw.match(
     /(?:<!doctype html>\s*)?<html\b[\s\S]*?<\/html>/i,
   )?.[0];
-  if (!html || !/<body\b/i.test(html))
+  // Small HTML documents can legally omit the body tag.
+  if (
+    !html ||
+    !/<(?:body|main|section|div|button|canvas|article|h1|p|input|form|svg)\b/i.test(
+      html,
+    )
+  )
     throw Error("未收到完整 HTML，请重试或缩小需求范围。");
   return {
     html,

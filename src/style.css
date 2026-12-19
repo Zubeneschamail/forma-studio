@@ -523,6 +523,22 @@ dialog::backdrop {
 }
 .inside .seg button {
   flex: 1;
+  padding-inline: 4px;
+}
+.codex-note {
+  margin: 12px auto 0;
+  font-size: 12px;
+  color: #62697a;
+  text-align: center;
+}
+.inside .codex-link {
+  font-size: 13px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.codex-link a {
+  color: var(--blue);
+  white-space: nowrap;
 }
 .pills {
   gap: 6px;

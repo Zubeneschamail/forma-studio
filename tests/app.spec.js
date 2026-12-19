@@ -3,7 +3,14 @@ import { pathToFileURL } from "node:url";
 test.use({ launchOptions: { channel: "chrome" } });
 const url = process.env.DEMO_URL || "http://localhost:4173/";
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/codex/generate", (route) => route.abort());
   await page.goto(url);
+  // Never spend account quota during the regular regression suite.
+  if (await page.locator('meta[name="forma-codex"]').count()) {
+    await page.getByText("模型设置").click();
+    await page.getByRole("button", { name: "本地生成" }).click();
+    await page.getByText("保存设置").click();
+  }
 });
 const send = async (p, s) => {
   const input = p.getByLabel("需求描述");
@@ -98,6 +105,7 @@ test("finance and module data remain isolated across projects", async ({
   await frame.getByText("记一笔").click();
   await expect(frame.getByText("¥ 9,220.00")).toBeVisible();
   await p.getByLabel("返回首页").click();
+  await expect(p.getByRole("heading", { name: "把想法，变成应用" })).toBeVisible();
   await send(p, "创建一个记账应用");
   await expect(frame.getByText("¥ 9,240.00")).toBeVisible();
   await expect(frame.getByText("午餐")).toHaveCount(0);
