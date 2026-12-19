@@ -5,7 +5,6 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "dev": "vite",
-    "codex": "npm run build && node server/start.js",
     "start": "npm run build && node server/start.js",
     "build": "vite build",
     "preview": "vite preview",

@@ -9,12 +9,21 @@ test("configured OpenRouter keeps the mock secret server-side and repairs once",
   let configured = false,
     calls = 0;
   const server = createFormaServer({
-    generate: async () => {
-      throw Error("unexpected Codex invocation");
-    },
     routerConfig: async () =>
       configured ? { key: "mock-protected", model: "openrouter/free" } : null,
-    routerFetch: async (_, options) => {
+    routerFetch: async (url, options) => {
+      if (url.endsWith("/models"))
+        return Response.json({
+          data: ["openrouter/free", "mock/other"].map((id) => ({
+            id,
+            architecture: {
+              input_modalities: ["text"],
+              output_modalities: ["text"],
+            },
+            pricing: { prompt: "0", completion: "0" },
+          })),
+        });
+      expect(JSON.parse(options.body).model).toBe("mock/other");
       expect(options.headers.Authorization).toBe("Bearer mock-protected");
       calls++;
       const content =
@@ -42,9 +51,7 @@ test("configured OpenRouter keeps the mock secret server-side and repairs once",
     const dialog = page.getByRole("dialog");
     async function choose() {
       await page.getByRole("button", { name: "模型设置" }).click();
-      await dialog
-        .getByRole("button", { name: "OpenRouter", exact: true })
-        .click();
+      await expect(dialog.locator('[title="mock/other"]')).toBeVisible();
       expect(
         await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);
@@ -55,13 +62,11 @@ test("configured OpenRouter keeps the mock secret server-side and repairs once",
     await page.reload();
     await choose();
     await expect(page.getByLabel("OpenRouter API Key")).toHaveCount(0);
-    await expect(page.getByLabel("OpenRouter 模型 ID")).not.toBeEditable();
+    await dialog.locator('[title="mock/other"]').click();
     expect(await page.content()).not.toContain("mock-protected");
     await page.getByText("保存设置").click();
     await page.reload();
-    await expect(
-      page.getByText("OpenRouter · openrouter/free · 本机服务端"),
-    ).toBeVisible();
+    await expect(page.getByLabel("选择模型 mock/other")).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.getByLabel("需求描述").fill("做一个按钮");
     await page.getByLabel("发送需求").click();

@@ -1,38 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plan, generate, types } from "../src/agent.js";
-import { compile } from "../src/compiler.js";
-test("composition, refinement and removal preserve previous versions", () => {
-  const spec = plan("创建待办清单，添加番茄钟和笔记");
-  assert.equal(spec.type, "tasks");
-  assert.deepEqual(spec.modules, ["focus", "notes"]);
-  const next = plan("紫色主题，标题改为查收，30分钟", { spec });
-  assert.equal(next.title, "查收");
-  assert.equal(next.minutes, 30);
-  assert.equal(next.color, "#8554dc");
-  assert.deepEqual(plan("去掉笔记", { spec: next }).modules, ["focus"]);
-  assert.equal(spec.title, "任务清单");
-  assert.throws(() => plan("无关操作", { spec }));
-});
-test("implicit intents", () => {
-  assert.equal(plan("每天花了多少钱").type, "finance");
-  assert.equal(plan("安排明天要做的事").type, "tasks");
-  assert.equal(plan("四则运算").type, "calc");
-});
-test("safe output for untrusted titles", () => {
-  for (const type of Object.keys(types)) {
-    const html = compile({
-      ...plan("任务"),
-      type,
-      title: "</script><script>alert(1)</script>",
-    });
-    assert.equal(html.match(/<script>/gi).length, 1);
-    assert.ok(html.includes("&lt;/script&gt;"));
-  }
-});
-test("rejects cleartext remote model endpoints", async () => {
-  await assert.rejects(
-    generate({ endpoint: "http://example.com" }, "test"),
-    /HTTPS/,
+import { chatMessages } from "../src/agent.js";
+import { fetchModels, normalizeModels } from "../src/openrouter.js";
+test("first prompt and source-only follow up", () => {
+  assert.deepEqual(
+    chatMessages("hello").map((x) => x.role),
+    ["system", "user"],
   );
+  assert.deepEqual(chatMessages("改成浅色", "<html/>").slice(1), [
+    { role: "assistant", content: "<html/>" },
+    { role: "user", content: "改成浅色" },
+  ]);
+});
+test("catalog filters non-text models and distinguishes free, dynamic and fixed pricing", async () => {
+  const row = {
+    architecture: {
+      input_modalities: ["text", "image"],
+      output_modalities: ["text"],
+    },
+    pricing: { prompt: "0.000001", completion: "0.000003" },
+  };
+  const data = [
+    { ...row, id: "demo/alpha" },
+    { ...row, id: "demo/alpha" },
+    { ...row, id: "demo/auto", pricing: { prompt: "-1", completion: "-1" } },
+    { ...row, id: "demo/beta:free", pricing: { prompt: "0", completion: "0" } },
+    {
+      ...row,
+      id: "openrouter/free",
+      pricing: { prompt: "0", completion: "0" },
+    },
+    {
+      ...row,
+      id: "demo/image",
+      architecture: {
+        input_modalities: ["text"],
+        output_modalities: ["image"],
+      },
+    },
+    { ...row, id: "bad id" },
+  ];
+  const models = await fetchModels(undefined, async (url, options) => {
+    assert.equal(url, "https://openrouter.ai/api/v1/models");
+    assert.equal(options.headers, undefined);
+    return Response.json({ data });
+  });
+  assert.deepEqual(
+    models.map((m) => m.id),
+    ["openrouter/free", "demo/beta:free", "demo/alpha", "demo/auto"],
+  );
+  assert.deepEqual(
+    models.map((m) => m.free),
+    [true, true, false, false],
+  );
+  assert.equal(models[2].input, 1);
+  assert.equal(models[2].output, 3);
+  assert.equal(models[3].input, null);
+  assert.deepEqual(normalizeModels([]), []);
 });

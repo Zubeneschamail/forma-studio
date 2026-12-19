@@ -24,6 +24,56 @@ export class RouterError extends Error {
   }
 }
 
+function price(value) {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) && number >= 0 ? number * 1e6 : null;
+}
+
+export function normalizeModels(data) {
+  const models = new Map();
+  for (const row of data) {
+    if (
+      !validRouterModel(row?.id) ||
+      !row.architecture?.input_modalities?.includes("text") ||
+      !row.architecture?.output_modalities?.includes("text")
+    )
+      continue;
+    const input = price(row.pricing?.prompt);
+    const output = price(row.pricing?.completion);
+    const free =
+      input === 0 && output === 0 && Number(row.pricing?.request || 0) === 0;
+    models.set(row.id, {
+      id: row.id,
+      name: String(row.name || row.id),
+      context: Number(row.context_length) || 0,
+      input,
+      output,
+      free,
+    });
+  }
+  return [...models.values()].sort(
+    (a, b) =>
+      Number(b.id === defaultRouterModel) -
+        Number(a.id === defaultRouterModel) ||
+      Number(b.free) - Number(a.free) ||
+      a.name.localeCompare(b.name, "en"),
+  );
+}
+
+export async function fetchModels(signal, request = fetch) {
+  const res = await request("https://openrouter.ai/api/v1/models", {
+    signal,
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+  });
+  if (!res.ok) throw new RouterError("模型目录暂时不可用。");
+  const rows = (await res.json()).data;
+  const models = normalizeModels(Array.isArray(rows) ? rows : []);
+  if (!models.length) throw new RouterError("暂未找到可用的文本模型。");
+  return models;
+}
+
 export async function requestOpenRouter(
   { key, model, chat },
   signal,

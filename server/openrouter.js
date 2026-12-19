@@ -23,6 +23,5 @@ export async function loadRouterConfig() {
     local.OPENROUTER_MODEL ||
     defaultRouterModel
   ).trim();
-  if (!validRouterModel(model)) return { error: true };
-  return { key, model };
+  return { key, model: validRouterModel(model) ? model : defaultRouterModel };
 }

@@ -12,8 +12,19 @@ async function fixture(t, generate, timeoutMs, router) {
   const index = join(root, "index.html");
   await writeFile(index, "<html><head></head></html>");
   const server = createFormaServer({
+    routerConfig: async () => ({ key: "test", model: "openrouter/free" }),
+    routerFetch: async (_, options) => {
+      const { messages } = JSON.parse(options.body);
+      const content = await generate(
+        {
+          prompt: messages.at(-1).content,
+          previous: messages.length === 3 ? messages[1].content : undefined,
+        },
+        options.signal,
+      );
+      return Response.json({ choices: [{ message: { content } }] });
+    },
     ...router,
-    generate,
     timeoutMs,
     dist: pathToFileURL(root + "/"),
   });
@@ -30,8 +41,7 @@ async function fixture(t, generate, timeoutMs, router) {
   assert.equal(doc.headers.get("x-frame-options"), "DENY");
   const html = await doc.text();
   const token = html.match(/name="forma-session" content="([a-f0-9]+)"/)[1];
-  const url =
-    origin + (router ? "/api/openrouter/generate" : "/api/codex/generate");
+  const url = origin + "/api/openrouter/generate";
   const post = (data, headers = {}, signal) =>
     fetch(url, {
       method: "POST",
@@ -42,18 +52,32 @@ async function fixture(t, generate, timeoutMs, router) {
         "Content-Type": "application/json",
         ...headers,
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ model: "openrouter/free", ...data }),
     });
   return { origin, url, post, html };
 }
 
-test("OpenRouter keeps credentials server-side and pins the configured model", async (t) => {
+test("OpenRouter keeps credentials server-side and checks the requested model against the catalog", async (t) => {
   const key = "mock-server-token";
   let settings = { key, model: "openrouter/free" };
   const requests = [];
   const { origin, post, html } = await fixture(t, undefined, 5000, {
     routerConfig: async () => settings,
     routerFetch: async (url, options) => {
+      if (url.endsWith("/models")) {
+        assert.equal(options.headers, undefined);
+        return Response.json({
+          data: [
+            {
+              id: "other/valid",
+              architecture: {
+                input_modalities: ["text"],
+                output_modalities: ["text"],
+              },
+            },
+          ],
+        });
+      }
       requests.push({ url, options });
       return Response.json({
         choices: [{ message: { content: "<html><body>完成</body></html>" } }],
@@ -62,17 +86,20 @@ test("OpenRouter keeps credentials server-side and pins the configured model", a
   });
   assert.ok(!html.includes(key));
   assert.match(html, /forma-openrouter" content="openrouter\/free/);
-  assert.doesNotMatch(html, /forma-codex/);
+  assert.equal(
+    (await fetch(origin + "/api/codex/generate", { method: "POST" })).status,
+    405,
+  );
   assert.equal((await fetch(origin + "/.env.local")).status, 404);
   const body = {
     prompt: "换颜色",
     previous: "<html>previous</html>",
-    model: settings.model,
+    model: "other/valid",
     key: "ignored",
     endpoint: "https://example.com",
   };
   assert.equal((await post(body, { Origin: "null" })).status, 403);
-  assert.equal((await post({ ...body, model: "paid/model" })).status, 409);
+  assert.equal((await post({ ...body, model: "not/listed" })).status, 400);
   assert.equal((await post(body)).status, 200);
   assert.equal(requests.length, 1);
   const [{ url, options }] = requests;
@@ -81,7 +108,7 @@ test("OpenRouter keeps credentials server-side and pins the configured model", a
   assert.equal(options.redirect, "error");
   assert.doesNotMatch(options.body, /mock-server-token|ignored/);
   const sent = JSON.parse(options.body);
-  assert.equal(sent.model, "openrouter/free");
+  assert.equal(sent.model, "other/valid");
   assert.deepEqual(
     sent.messages.map((x) => x.role),
     ["system", "assistant", "user"],
@@ -121,7 +148,7 @@ test("restrict access to the local workbench and only forward page input", async
   assert.equal((await post({ prompt: "x".repeat(530000) })).status, 413);
   const res = await post({
     ...input,
-    model: "ignore",
+    endpoint: "ignore",
     key: "ignore",
     data: "ignore",
   });
