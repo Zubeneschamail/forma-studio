@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import { plan, types, generate } from "./agent";
+import { defaultRouterModel, validRouterModel } from "./openrouter";
 import { check } from "./check";
 import { compile as renderSource } from "./compiler";
 import rawRuntime from "./runtime.js?raw";
@@ -105,14 +106,21 @@ const prompts = [
   [Timer, "专注计时", 2],
   [ShoppingBag, "咖啡商店", 4],
 ];
-const codexSession = document.querySelector(
-  'meta[name="forma-codex"]',
-)?.content;
+const meta = (name) =>
+  document.querySelector('meta[name="forma-' + name + '"]')?.content;
+const session = meta("session");
+const hasCodex = !!session && !!meta("codex");
+const serverModel = session && meta("openrouter");
+const savedMode = session && sessionStorage.getItem("forma-engine");
 const defaults = {
   mode:
-    codexSession && sessionStorage.getItem("forma-engine") !== "local"
-      ? "codex"
-      : "local",
+    savedMode === "openrouter" && validRouterModel(serverModel)
+      ? "openrouter"
+      : hasCodex && (!savedMode || savedMode === "codex")
+        ? "codex"
+        : "local",
+  routerModel: serverModel || defaultRouterModel,
+  routerKey: "",
   endpoint: "https://api.openai.com/v1/chat/completions",
   model: "gpt-4o-mini",
   key: "",
@@ -124,7 +132,9 @@ const engineName = (config) =>
     ? "本地生成"
     : config.mode === "codex"
       ? "本机 Codex"
-      : config.model;
+      : config.mode === "openrouter"
+        ? "OpenRouter"
+        : config.model;
 function Button({ label, children, ...props }) {
   return (
     <button title={label} aria-label={label} {...props}>
@@ -165,13 +175,95 @@ function Modal({ title, close, children }) {
     </dialog>
   );
 }
+function RouterSettings({ c, update }) {
+  if (serverModel === "invalid")
+    return (
+      <p className="error">
+        请检查 .env.local 中的
+        OPENROUTER_MODEL，使用「提供商/模型名」格式后刷新页面。
+      </p>
+    );
+  return (
+    <>
+      {serverModel ? (
+        <>
+          <h3>已配置本机服务端密钥</h3>
+          <p>
+            密钥由本机服务保管。要更改模型，请修改 .env.local 中的
+            OPENROUTER_MODEL 并刷新页面。
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            浏览器将直接请求
+            OpenRouter。密钥只在当前页面内存中使用，刷新后清空。
+            <a
+              href="https://openrouter.ai/settings/keys"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              获取密钥 ↗
+            </a>
+          </p>
+          <label>
+            OpenRouter API Key
+            <input
+              type="password"
+              autoComplete="off"
+              value={c.routerKey}
+              onChange={(e) =>
+                update({ ...c, routerKey: e.target.value.trim() })
+              }
+            />
+          </label>
+          {session && (
+            <p className="router-tip">
+              也可在本机 .env.local 设置
+              OPENROUTER_API_KEY，刷新后由服务端代为请求。
+            </p>
+          )}
+        </>
+      )}
+      <label>
+        OpenRouter 模型 ID
+        <input
+          readOnly={!!serverModel}
+          value={c.routerModel}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => update({ ...c, routerModel: e.target.value.trim() })}
+        />
+      </label>
+      <p className="router-tip">
+        {!validRouterModel(c.routerModel)
+          ? "请填写「提供商/模型名」格式的模型 ID。"
+          : c.routerModel === defaultRouterModel
+            ? "自动选择可用的免费模型，可能遇到限流。"
+            : "所选模型可能收费，费用以 OpenRouter 为准。"}
+        <a
+          href="https://openrouter.ai/models"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查看模型 ↗
+        </a>
+      </p>
+      <p className="router-tip">
+        本轮需求和上版源码将发送给 OpenRouter
+        及其模型提供商。启动报错时会附带错误摘要自动重试一次。
+      </p>
+    </>
+  );
+}
 function Config({ close, config, setConfig }) {
   const [c, update] = use(config);
   return (
     <Modal title="生成设置" close={close}>
-      <div className="seg">
+      <div className={"seg engine-options" + (hasCodex ? " four" : "")}>
         {[
-          ...(codexSession ? [["codex", "本机 Codex"]] : []),
+          ...(hasCodex ? [["codex", "本机 Codex"]] : []),
+          ["openrouter", "OpenRouter"],
           ["local", "本地生成"],
           ["ai", "大模型 API"],
         ].map(([mode, name]) => (
@@ -184,7 +276,9 @@ function Config({ close, config, setConfig }) {
           </button>
         ))}
       </div>
-      {c.mode === "codex" ? (
+      {c.mode === "openrouter" ? (
+        <RouterSettings c={c} update={update} />
+      ) : c.mode === "codex" ? (
         <>
           <h3>使用本机已登录的 Codex</h3>
           <p>
@@ -210,7 +304,7 @@ function Config({ close, config, setConfig }) {
           <p>
             试试「蓝色任务清单，添加番茄钟」或「标题改为一周计划」。自由布局与其他功能请使用大模型。
           </p>
-          {!codexSession && (
+          {!session && (
             <p className="codex-link">
               已在这台电脑运行 <code>npm run codex</code>？
               <a
@@ -257,14 +351,26 @@ function Config({ close, config, setConfig }) {
         <button onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={c.mode === "ai" && (!c.endpoint || !c.model)}
+          disabled={
+            (c.mode === "ai" && (!c.endpoint || !c.model)) ||
+            (c.mode === "openrouter" &&
+              (!validRouterModel(c.routerModel) ||
+                (!serverModel && !c.routerKey)))
+          }
           onClick={() => {
-            if (codexSession)
+            if (session)
               sessionStorage.setItem(
                 "forma-engine",
-                c.mode === "codex" ? "codex" : "local",
+                c.mode === "codex" || (c.mode === "openrouter" && serverModel)
+                  ? c.mode
+                  : "local",
               );
-            setConfig({ ...c, key: c.mode === "ai" ? c.key : "" });
+            setConfig({
+              ...c,
+              key: c.mode === "ai" ? c.key : "",
+              routerKey:
+                c.mode === "openrouter" && !serverModel ? c.routerKey : "",
+            });
             close();
           }}
         >
@@ -419,6 +525,12 @@ function Home({ projects, submit, config, open }) {
         {config.mode === "codex" && (
           <div className="codex-note">
             通过本机 Codex 联网生成，使用当前账号额度
+          </div>
+        )}
+        {config.mode === "openrouter" && (
+          <div className="codex-note">
+            OpenRouter · {config.routerModel} ·{" "}
+            {serverModel ? "本机服务端" : "浏览器直连"}
           </div>
         )}
         <div className="suggest">
@@ -960,15 +1072,19 @@ function App() {
     try {
       let v;
       if (config.mode !== "local" && !sample) {
-        const isCodex = config.mode === "codex";
-        const provider = isCodex
-          ? { mode: "codex", session: codexSession }
+        const usesServer =
+          config.mode === "codex" ||
+          (config.mode === "openrouter" && serverModel);
+        const provider = usesServer
+          ? { mode: config.mode, session, routerModel: serverModel }
           : config;
         const engine = engineName(config);
         progress("正在请求 " + engine + " 生成源码…");
         const signal = AbortSignal.any([
           ctrl.signal,
-          AbortSignal.timeout(isCodex ? 500000 : 120000),
+          AbortSignal.timeout(
+            usesServer || config.mode === "openrouter" ? 500000 : 120000,
+          ),
         ]);
         let out = await generate(provider, prompt, last(p), signal);
         progress("正在沙箱中检查应用…");
@@ -1032,8 +1148,9 @@ function App() {
           e.name === "TimeoutError"
             ? "生成超时，请重试。"
             : e.message === "Failed to fetch"
-              ? config.mode === "codex"
-                ? "无法连接本机 Codex，请运行 npm run codex 并刷新页面。"
+              ? config.mode === "codex" ||
+                (config.mode === "openrouter" && serverModel)
+                ? "无法连接本机服务，请运行 npm start 并刷新页面。"
                 : "无法连接模型，请检查网络、服务地址和跨域设置。"
               : e.message,
         );
@@ -1068,9 +1185,7 @@ function App() {
           <p>
             输入需求后按 Enter 生成，Shift + Enter
             换行。也可以点击模板直接创建项目。本地生成支持九类应用组合。
-            {codexSession
-              ? "在生成设置里选择本机 Codex，即可用当前账号联网生成和修改应用。"
-              : "自由生成请在模型设置中配置 API。"}
+            在模型设置中选择 OpenRouter 或其他模型服务，即可联网生成和修改应用。
           </p>
           <h3>02　边用边改</h3>
           <p>

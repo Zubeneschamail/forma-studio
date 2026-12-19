@@ -7,11 +7,12 @@ import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { createFormaServer } from "../server/app.js";
 
-async function fixture(t, generate, timeoutMs) {
+async function fixture(t, generate, timeoutMs, router) {
   const root = await mkdtemp(join(tmpdir(), "forma-test-"));
   const index = join(root, "index.html");
   await writeFile(index, "<html><head></head></html>");
   const server = createFormaServer({
+    ...router,
     generate,
     timeoutMs,
     dist: pathToFileURL(root + "/"),
@@ -27,10 +28,10 @@ async function fixture(t, generate, timeoutMs) {
   const origin = "http://127.0.0.1:" + server.address().port;
   const doc = await fetch(origin);
   assert.equal(doc.headers.get("x-frame-options"), "DENY");
-  const token = (await doc.text()).match(
-    /name="forma-codex" content="([a-f0-9]+)"/,
-  )[1];
-  const url = origin + "/api/codex/generate";
+  const html = await doc.text();
+  const token = html.match(/name="forma-session" content="([a-f0-9]+)"/)[1];
+  const url =
+    origin + (router ? "/api/openrouter/generate" : "/api/codex/generate");
   const post = (data, headers = {}, signal) =>
     fetch(url, {
       method: "POST",
@@ -43,8 +44,54 @@ async function fixture(t, generate, timeoutMs) {
       },
       body: JSON.stringify(data),
     });
-  return { origin, url, post };
+  return { origin, url, post, html };
 }
+
+test("OpenRouter keeps credentials server-side and pins the configured model", async (t) => {
+  const key = "mock-server-token";
+  let settings = { key, model: "openrouter/free" };
+  const requests = [];
+  const { origin, post, html } = await fixture(t, undefined, 5000, {
+    routerConfig: async () => settings,
+    routerFetch: async (url, options) => {
+      requests.push({ url, options });
+      return Response.json({
+        choices: [{ message: { content: "<html><body>完成</body></html>" } }],
+      });
+    },
+  });
+  assert.ok(!html.includes(key));
+  assert.match(html, /forma-openrouter" content="openrouter\/free/);
+  assert.doesNotMatch(html, /forma-codex/);
+  assert.equal((await fetch(origin + "/.env.local")).status, 404);
+  const body = {
+    prompt: "换颜色",
+    previous: "<html>previous</html>",
+    model: settings.model,
+    key: "ignored",
+    endpoint: "https://example.com",
+  };
+  assert.equal((await post(body, { Origin: "null" })).status, 403);
+  assert.equal((await post({ ...body, model: "paid/model" })).status, 409);
+  assert.equal((await post(body)).status, 200);
+  assert.equal(requests.length, 1);
+  const [{ url, options }] = requests;
+  assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(options.headers.Authorization, "Bearer " + key);
+  assert.equal(options.redirect, "error");
+  assert.doesNotMatch(options.body, /mock-server-token|ignored/);
+  const sent = JSON.parse(options.body);
+  assert.equal(sent.model, "openrouter/free");
+  assert.deepEqual(
+    sent.messages.map((x) => x.role),
+    ["system", "assistant", "user"],
+  );
+  assert.equal(sent.messages[1].content, body.previous);
+  assert.equal(sent.messages[2].content, body.prompt);
+  settings = null;
+  assert.equal((await post(body)).status, 409);
+  assert.equal(requests.length, 1);
+});
 
 test("restrict access to the local workbench and only forward page input", async (t) => {
   const calls = [];

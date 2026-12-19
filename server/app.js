@@ -2,6 +2,12 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname } from "node:path";
+import { chatMessages } from "../src/agent.js";
+import {
+  requestOpenRouter,
+  RouterError,
+  validRouterModel,
+} from "../src/openrouter.js";
 
 const mime = {
   ".html": "text/html; charset=utf-8",
@@ -50,6 +56,8 @@ function explain(error) {
 
 export function createFormaServer({
   generate,
+  routerConfig = async () => null,
+  routerFetch = fetch,
   timeoutMs = 240000,
   dist = new URL("../dist/", import.meta.url),
 }) {
@@ -65,7 +73,8 @@ export function createFormaServer({
     res.setHeader("Referrer-Policy", "no-referrer");
     if (req.headers.host !== host) return failed(res, 403, "仅限本机访问。");
 
-    if (req.url !== "/api/codex/generate") {
+    const router = req.url === "/api/openrouter/generate";
+    if (!router && req.url !== "/api/codex/generate") {
       if (req.method !== "GET" && req.method !== "HEAD")
         return failed(res, 405, "请求方法不支持。");
       const path = req.url.split("?")[0];
@@ -78,12 +87,16 @@ export function createFormaServer({
         return failed(res, 404, "未找到资源。");
       let data = await readFile(new URL(file.slice(1), dist));
       if (file === "/index.html") {
+        const config = await routerConfig();
+        const meta = ['<meta name="forma-session" content="' + session + '">'];
+        if (generate) meta.push('<meta name="forma-codex" content="enabled">');
+        if (config) {
+          const id = validRouterModel(config.model) ? config.model : "invalid";
+          meta.push('<meta name="forma-openrouter" content="' + id + '">');
+        }
         data = data
           .toString("utf8")
-          .replace(
-            "</head>",
-            '<meta name="forma-codex" content="' + session + '"></head>',
-          );
+          .replace("</head>", meta.join("") + "</head>");
       }
       res.writeHead(200, { "Content-Type": mime[extname(file)] });
       return res.end(data);
@@ -113,8 +126,7 @@ export function createFormaServer({
         (typeof previous !== "string" || previous.length > maxCode))
     )
       return failed(res, 400, "请输入有效需求，上一版源码最多 20 万字符。");
-    if (busy)
-      return failed(res, 429, "本机 Codex 正在生成，请等待当前任务结束。");
+    if (busy) return failed(res, 429, "本机服务正在生成，请等待当前任务结束。");
 
     busy = true;
     const controller = new AbortController();
@@ -122,13 +134,46 @@ export function createFormaServer({
     res.once("close", cancel);
     const timer = setTimeout(cancel, timeoutMs);
     try {
-      const html = await generate({ prompt, previous }, controller.signal);
+      let html;
+      if (router) {
+        const settings = await routerConfig();
+        if (
+          !settings?.key ||
+          !validRouterModel(settings.model) ||
+          settings.model !== data.model
+        )
+          return failed(
+            res,
+            409,
+            "OpenRouter 配置缺失或已更改，请检查 .env.local 并刷新页面。",
+          );
+        html = await requestOpenRouter(
+          {
+            key: settings.key,
+            model: settings.model,
+            chat: chatMessages(prompt, previous),
+          },
+          controller.signal,
+          routerFetch,
+        );
+      } else {
+        if (!generate) return failed(res, 503, "未启用本机 Codex。");
+        html = await generate({ prompt, previous }, controller.signal);
+      }
       if (html.length > maxCode)
         return failed(res, 502, "生成的页面过长，请缩小需求范围。");
       reply(res, 200, { html });
     } catch (error) {
       if (controller.signal.aborted)
-        return failed(res, 504, "Codex 生成超时，请缩小需求范围后重试。");
+        return failed(res, 504, "生成超时，请缩小需求范围后重试。");
+      if (router)
+        return failed(
+          res,
+          502,
+          error instanceof RouterError
+            ? error.message
+            : "OpenRouter 服务异常，请检查本机配置。",
+        );
       failed(res, 502, explain(error));
     } finally {
       clearTimeout(timer);

@@ -6,9 +6,10 @@
     "test": "node --test tests/*.test.js",
     "dev": "vite",
     "codex": "npm run build && node server/start.js",
+    "start": "npm run build && node server/start.js",
     "build": "vite build",
     "preview": "vite preview",
-    "e2e": "playwright test tests/app.spec.js --reporter=list"
+    "e2e": "playwright test tests/app.spec.js tests/openrouter.spec.js --reporter=list"
   },
   "keywords": [],
   "type": "module",

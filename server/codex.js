@@ -48,7 +48,7 @@ function cliEnv() {
   if (cachedEnv) return cachedEnv;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) => !/^CODEX_/i.test(key) || key === "CODEX_HOME",
+      ([key]) => !/^(CODEX_|OPENROUTER_)/i.test(key) || key === "CODEX_HOME",
     ),
   );
   if (

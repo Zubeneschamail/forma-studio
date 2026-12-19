@@ -4,6 +4,8 @@ test.use({ launchOptions: { channel: "chrome" } });
 const url = process.env.DEMO_URL || "http://localhost:4173/";
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/codex/generate", (route) => route.abort());
+  await page.route("**/api/openrouter/generate", (route) => route.abort());
+  await page.route("https://openrouter.ai/api/**", (route) => route.abort());
   await page.goto(url);
   // Never spend account quota during the regular regression suite.
   if (await page.locator('meta[name="forma-codex"]').count()) {
@@ -18,6 +20,58 @@ const send = async (p, s) => {
   await input.press("Enter");
 };
 const preview = (p) => p.frameLocator('iframe[title="应用预览"]');
+test("OpenRouter direct mode uses its own transient key and supports revisions", async ({
+  page: p,
+}) => {
+  test.skip(
+    !!(await p.locator('meta[name="forma-openrouter"]').count()),
+    "This workspace is configured for server use",
+  );
+  const requests = [];
+  await p.route("https://openrouter.ai/api/v1/chat/completions", (route) => {
+    const req = route.request();
+    requests.push({
+      auth: req.headers().authorization,
+      body: req.postDataJSON(),
+    });
+    return route.fulfill({
+      json: {
+        choices: [
+          {
+            message: {
+              content:
+                "<html><body><button>版本 " +
+                requests.length +
+                "</button></body></html>",
+            },
+          },
+        ],
+      },
+    });
+  });
+  await p.getByText("模型设置").click();
+  const dialog = p.getByRole("dialog");
+  await dialog.getByRole("button", { name: "OpenRouter", exact: true }).click();
+  await expect(dialog.getByLabel("OpenRouter 模型 ID")).toHaveValue(
+    "openrouter/free",
+  );
+  await expect(dialog.getByText("保存设置")).toBeDisabled();
+  await dialog.getByLabel("OpenRouter API Key").fill("mock-browser-token");
+  await dialog.getByText("保存设置").click();
+  await send(p, "生成按钮");
+  await expect(preview(p).getByText("版本 1")).toBeVisible();
+  await send(p, "改个名字");
+  await expect(preview(p).getByText("版本 2")).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0].auth).toBe("Bearer mock-browser-token");
+  expect(requests[0].body.model).toBe("openrouter/free");
+  expect(requests[1].body.messages[1].content).toContain("版本 1");
+  expect(JSON.stringify(requests[1].body)).not.toContain("mock-browser-token");
+  await p.reload();
+  await p.getByLabel("生成设置").click();
+  await dialog.getByRole("button", { name: "OpenRouter", exact: true }).click();
+  await expect(dialog.getByLabel("OpenRouter API Key")).toHaveValue("");
+});
 test("create, interact, persist, revise, restore, export and reopen", async ({
   page: p,
   context,
@@ -105,7 +159,9 @@ test("finance and module data remain isolated across projects", async ({
   await frame.getByText("记一笔").click();
   await expect(frame.getByText("¥ 9,220.00")).toBeVisible();
   await p.getByLabel("返回首页").click();
-  await expect(p.getByRole("heading", { name: "把想法，变成应用" })).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: "把想法，变成应用" }),
+  ).toBeVisible();
   await send(p, "创建一个记账应用");
   await expect(frame.getByText("¥ 9,240.00")).toBeVisible();
   await expect(frame.getByText("午餐")).toHaveCount(0);
