@@ -1,0 +1,7 @@
+node_modules
+dist
+.env*
+*.png
+.private/
+test-results
+playwright-report

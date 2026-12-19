@@ -1,0 +1,25 @@
+{
+  "name": "forma-studio",
+  "version": "1.0.0",
+  "description": "Generate and refine interactive web apps with Forma",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "e2e": "playwright test tests/app.spec.js --reporter=list"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.4"
+  }
+}
